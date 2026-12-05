@@ -141,37 +141,4 @@ Le téléphone ne voit pas `localhost`. Deux options :
 
 Le coût vient surtout des **chaînes de caractères stockées**. C'est pour ça que les documents lourds restent hors chaîne : on n'ancre que leur hash (32 octets). En production, on irait sur un **L2** (Polygon, Arbitrum, Base) où ces coûts sont divisés par 10 à 100.
 
-## 7. Sécurité et limites (à discuter dans le rapport)
 
-- **Garbage in, garbage out** : la blockchain garantit que la donnée n'a pas été *modifiée*, pas qu'elle était *vraie* au départ. Pistes : capteurs IoT signés, inspections tierces, réputation.
-- **Gouvernance** : l'admin unique est un point de centralisation → multisig (Gnosis Safe) ou DAO de consortium.
-- **Confidentialité** : tout est public. Les données sensibles (prix, clients) doivent rester hors chaîne ou être chiffrées.
-- **Clonage de QR code** : un QR copié sur un faux produit pointe vers un vrai historique. Contre-mesures : QR unique par unité, étiquettes NFC/anti-contrefaçon, compteur de scans.
-- **Boucle de rappel** : `recallBatch` parcourt les lots créés après le lot rappelé ; acceptable pour un projet, à remplacer par une liste d'enfants indexée à grande échelle.
-- **Horodatage** : `block.timestamp` peut être décalé de quelques secondes par le validateur (sans impact ici).
-
-## 8. Pistes d'amélioration
-- Stockage des documents sur **IPFS** (CID au lieu d'un hash brut).
-- Capteurs IoT de température qui signent leurs mesures (chaîne du froid).
-- Indexation avec **The Graph** pour la recherche et les tableaux de bord.
-- NFT (ERC-721 / ERC-1155) par lot pour la tokenisation.
-- Alertes automatiques aux détaillants lors d'un rappel (écoute de l'événement `BatchRecalled`).
-
-## 9. Proposition de répartition du travail (groupe)
-
-| Membre | Partie |
-|---|---|
-| 1 | Smart contract + tests unitaires |
-| 2 | Scripts de déploiement, Sepolia, scénario de démo |
-| 3 | DApp espace acteurs (MetaMask, formulaires) |
-| 4 | Page consommateur, QR codes, design |
-| Tous | Rapport, diagrammes, soutenance |
-
-## 10. Plan suggéré pour le rapport
-1. Introduction : problème des chaînes opaques (exemples de crises sanitaires), objectifs
-2. État de l'art : blockchain, Ethereum, smart contracts, solutions existantes (IBM Food Trust…)
-3. Analyse des besoins : acteurs, cas d'utilisation, exigences fonctionnelles et non fonctionnelles
-4. Conception : architecture, diagramme de classes du contrat, diagrammes de séquence (création, transfert, rappel, scan)
-5. Réalisation : contrat, tests, DApp, captures d'écran
-6. Évaluation : coûts en gaz, sécurité, limites
-7. Conclusion et perspectives
