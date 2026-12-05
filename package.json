@@ -1,0 +1,27 @@
+{
+  "name": "agrichain-traceability",
+  "version": "1.0.0",
+  "description": "Traçabilité agroalimentaire décentralisée — Ethereum + QR codes + Web3.js",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "node": "hardhat node",
+    "deploy:local": "hardhat run scripts/deploy.js --network localhost",
+    "seed:local": "hardhat run scripts/seed.js --network localhost",
+    "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
+    "dapp": "npx --yes http-server frontend -p 8080 -c-1",
+    "coverage": "hardhat coverage",
+    "gas": "REPORT_GAS=true hardhat test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^6.1.2",
+    "@openzeppelin/contracts": "^5.6.1",
+    "hardhat": "^2.30.0"
+  },
+  "dependencies": {
+    "dotenv": "^18.0.10"
+  }
+}

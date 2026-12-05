@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Vérifier un produit — AgriTrace</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body class="verify">
+  <header class="top">
+    <div class="wrap">
+      <div>
+        <h1>🌿 AgriTrace — Vérification de provenance</h1>
+        <small>Historique lu directement sur la blockchain Ethereum, sans intermédiaire</small>
+      </div>
+      <a class="btn light small" href="index.html">Espace acteurs →</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="card" style="margin-bottom:18px">
+      <div class="search">
+        <input id="batchInput" type="number" min="1" placeholder="Numéro de lot (ex. 2)" />
+        <button class="btn" id="searchBtn">Vérifier</button>
+        <button class="btn secondary" id="scanBtn" title="Scanner un QR code">📷 Scanner</button>
+      </div>
+      <div id="reader" class="hidden"></div>
+    </div>
+
+    <div id="result"></div>
+  </main>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="lib/web3.min.js"></script>
+  <script src="lib/html5-qrcode.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/verify.js"></script>
+</body>
+</html>

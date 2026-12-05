@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>AgriTrace — Espace acteurs</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <div>
+        <h1>🌿 AgriTrace — Espace acteurs de la chaîne</h1>
+        <small>Agriculteurs · Transformateurs · Distributeurs · Détaillants · Inspecteurs</small>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <a class="btn light small" href="verify.html">Vérifier un produit</a>
+        <button class="btn light" id="connectBtn">🦊 Connecter MetaMask</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- Profil -->
+    <div class="card wide" id="profile" style="margin-bottom:18px">
+      <h2>👤 Mon compte</h2>
+      <div id="profileBody">Connecte ton portefeuille MetaMask pour agir sur la chaîne. La consultation, elle, est publique et gratuite.</div>
+    </div>
+
+    <div class="grid">
+      <!-- ADMIN -->
+      <div class="card hidden" data-role="ADMIN">
+        <h2>🛠️ Enregistrer un acteur</h2>
+        <form id="fRegister">
+          <label>Adresse Ethereum</label><input name="account" required placeholder="0x…" />
+          <label>Rôle</label>
+          <select name="role">
+            <option value="FARMER_ROLE">Agriculteur</option><option value="PROCESSOR_ROLE">Transformateur</option>
+            <option value="DISTRIBUTOR_ROLE">Distributeur</option><option value="RETAILER_ROLE">Détaillant</option>
+            <option value="INSPECTOR_ROLE">Inspecteur</option>
+          </select>
+          <div class="row">
+            <div><label>Nom</label><input name="name" required /></div>
+            <div><label>Localisation</label><input name="location" required /></div>
+          </div>
+          <button class="btn">Enregistrer</button>
+        </form>
+      </div>
+
+      <!-- FARMER -->
+      <div class="card hidden" data-role="FARMER">
+        <h2>🌱 Déclarer une récolte (nouveau lot)</h2>
+        <form id="fCreate">
+          <label>Produit</label><input name="productName" required placeholder="Tomates bio" />
+          <label>Origine (ferme, parcelle, région)</label><input name="origin" required />
+          <div class="row">
+            <div><label>Quantité</label><input name="quantity" type="number" min="1" required /></div>
+            <div><label>Unité</label><input name="unit" value="kg" required /></div>
+          </div>
+          <label>Détails (texte ou JSON)</label><textarea name="details" placeholder='{"variete":"Marmande","pesticides":"aucun"}'></textarea>
+          <label>Certificat / document (optionnel — seul son hash va on-chain)</label><input name="file" type="file" />
+          <button class="btn">Créer le lot</button>
+        </form>
+      </div>
+
+      <!-- PROCESSOR -->
+      <div class="card hidden" data-role="PROCESSOR">
+        <h2>🏭 Transformer un lot (lot dérivé)</h2>
+        <form id="fDerive">
+          <label>Lot d'origine (que je détiens)</label><select name="parent" class="heldSelect"></select>
+          <label>Produit obtenu</label><input name="productName" required placeholder="Sauce tomate 500g" />
+          <div class="row">
+            <div><label>Quantité</label><input name="quantity" type="number" min="1" required /></div>
+            <div><label>Unité</label><input name="unit" value="bocaux" required /></div>
+          </div>
+          <label>Lieu</label><input name="location" required />
+          <label>Procédé (texte ou JSON)</label><textarea name="details" placeholder='{"pasteurisation":"95C/15min"}'></textarea>
+          <label>Document HACCP / analyse (optionnel)</label><input name="file" type="file" />
+          <button class="btn">Créer le lot transformé</button>
+        </form>
+      </div>
+
+      <!-- Tous les acteurs de la chaîne -->
+      <div class="card hidden" data-role="CHAIN">
+        <h2>📝 Ajouter un événement</h2>
+        <form id="fEvent">
+          <label>Lot</label><select name="batch" class="heldSelect"></select>
+          <label>Type</label>
+          <select name="type">
+            <option value="2">🔬 Contrôle qualité</option><option value="3">📦 Stockage</option>
+            <option value="5">🚚 Transport</option><option value="6">📥 Réception</option>
+            <option value="1">🏭 Transformation / conditionnement</option>
+            <option value="7" data-only="RETAILER">🏪 Mise en rayon</option>
+          </select>
+          <label>Lieu</label><input name="location" required />
+          <label>Détails (ex. {"tempC":4,"humidite":80})</label><textarea name="details"></textarea>
+          <label>Document (optionnel)</label><input name="file" type="file" />
+          <button class="btn">Enregistrer on-chain</button>
+        </form>
+      </div>
+
+      <div class="card hidden" data-role="CHAIN">
+        <h2>🤝 Transférer la garde d'un lot</h2>
+        <form id="fTransfer">
+          <label>Lot</label><select name="batch" class="heldSelect"></select>
+          <label>Destinataire (acteur en aval)</label><select name="to" id="recipientSelect"></select>
+          <label>Lieu</label><input name="location" required />
+          <label>Détails (bon de livraison…)</label><input name="details" />
+          <button class="btn">Transférer</button>
+        </form>
+        <form id="fSold" class="hidden" data-only="RETAILER" style="margin-top:10px;border-top:1px solid var(--line)">
+          <label>Lot vendu au consommateur</label><select name="batch" class="heldSelect"></select>
+          <label>Lieu</label><input name="location" required />
+          <button class="btn secondary">Marquer comme vendu</button>
+        </form>
+      </div>
+
+      <!-- INSPECTOR -->
+      <div class="card hidden" data-role="INSPECTOR">
+        <h2>🛡️ Inspection officielle</h2>
+        <form id="fInspect">
+          <label>N° de lot</label><input name="batch" type="number" min="1" required />
+          <label>Résultat</label>
+          <select name="passed"><option value="1">Conforme</option><option value="0">Non conforme</option></select>
+          <label>Lieu</label><input name="location" required />
+          <label>Observations</label><textarea name="details" required></textarea>
+          <label>Rapport d'inspection (optionnel)</label><input name="file" type="file" />
+          <button class="btn">Enregistrer l'inspection</button>
+        </form>
+      </div>
+
+      <div class="card hidden" data-role="INSPECTOR">
+        <h2>⛔ Rappel sanitaire</h2>
+        <form id="fRecall">
+          <label>N° de lot</label><input name="batch" type="number" min="1" required />
+          <label>Motif</label><textarea name="reason" required placeholder="Contamination Listeria détectée…"></textarea>
+          <label>Rapport d'analyse (optionnel)</label><input name="file" type="file" />
+          <button class="btn danger">Rappeler le lot (et ses lots dérivés)</button>
+        </form>
+      </div>
+
+      <!-- Mes lots -->
+      <div class="card wide hidden" data-role="ANY">
+        <h2>📦 Mes lots <button class="btn secondary small" id="refreshBtn" style="margin-left:auto">↻</button></h2>
+        <div id="myBatches"></div>
+        <label style="margin-top:16px">URL de base des QR codes (mets l'IP de ton PC ou ton domaine pour scanner depuis un téléphone)</label>
+        <div class="search"><input id="qrBase" /><button class="btn secondary small" id="qrBaseSave">Enregistrer</button></div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Modal QR -->
+  <div class="modal hidden" id="qrModal">
+    <div class="card">
+      <h2 style="justify-content:center">Étiquette QR du lot</h2>
+      <div class="qr-label" id="qrLabel"></div>
+      <p class="hash" id="qrUrl"></p>
+      <div style="display:flex;gap:8px;justify-content:center">
+        <button class="btn" id="qrDownload">⬇️ Télécharger PNG</button>
+        <button class="btn secondary" id="qrClose">Fermer</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="lib/web3.min.js"></script>
+  <script src="lib/qrcode.js"></script>
+  <script src="config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
