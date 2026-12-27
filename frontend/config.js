@@ -5,7 +5,7 @@ window.APP_CONFIG = {
   "contractAddress": "0x79De2DC63650D18f991D3d9f2c9161e3Ed173fa4",
   "rpcUrl": "https://ethereum-sepolia-rpc.publicnode.com",
   "deployBlock": 12425518,
-  "publicBaseUrl": "https://fahan860.github.io/agrichain-traceability/",
+  "publicBaseUrl": "https://agritrace-ensa.github.io/",
   "explorer": "https://sepolia.etherscan.io",
   "abi": [
     {
