@@ -9,9 +9,12 @@
     "deploy:local": "hardhat run scripts/deploy.js --network localhost",
     "seed:local": "hardhat run scripts/seed.js --network localhost",
     "deploy:sepolia": "hardhat run scripts/deploy.js --network sepolia",
+    "seed:sepolia": "hardhat run scripts/seed.js --network sepolia",
+    "accounts:sepolia": "node scripts/demo-accounts.js",
     "dapp": "npx --yes http-server frontend -p 8080 -c-1",
     "coverage": "hardhat coverage",
-    "gas": "REPORT_GAS=true hardhat test"
+    "gas": "hardhat test",
+    "docs:demo": "node scripts/make-demo-docs.js"
   },
   "keywords": [],
   "author": "",

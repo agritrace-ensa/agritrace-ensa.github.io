@@ -18,30 +18,50 @@
     history.replaceState(null, "", `?batch=${batchId}`);
     result.innerHTML = '<div class="card">Lecture de la blockchain…</div>';
     try {
-      const { lineage, batches, histories, names } = await A.loadTrace(batchId);
-      result.innerHTML = render(lineage, batches, histories, names);
+      const trace = await A.loadTrace(batchId);
+      result.innerHTML = render(trace);
       bindDocChecks();
     } catch (e) {
       result.innerHTML = `<div class="banner danger">❌ ${A.esc(A.errorMessage(e))}</div>`;
     }
   }
 
-  function render(lineage, batches, histories, names) {
+  function render({ lineage, batches, histories, custodians, names }) {
     const b = batches[0];
     const status = Number(b.status);
     // Un lot est dangereux s'il est rappelé OU si un de ses lots parents l'est
     const recalled = batches.some((x) => Number(x.status) === 1);
-    const lastInspection = histories.flat().filter((e) => Number(e.eventType) === 9)
-      .sort((x, y) => Number(y.timestamp) - Number(x.timestamp))[0];
+    // Dernière inspection de CHAQUE lot de la généalogie : un contrôle conforme sur la
+    // matière première ne doit pas masquer une non-conformité du produit (et inversement).
+    const inspections = histories
+      .map((h, i) => ({ id: lineage[i], ev: h.filter((e) => Number(e.eventType) === 9).pop() }))
+      .filter((x) => x.ev);
+    const failedInspections = inspections.filter((x) => A.isFailedInspection(x.ev));
+    const ownInspection = inspections.find((x) => x.id === lineage[0]);
+    // Alertes chaîne du froid, par lot de la généalogie : cold[i] = Map(index événement -> message)
+    const cold = histories.map((h) => new Map(A.coldChainIssues(h).map((x) => [x.index, x.message])));
+    const coldCount = cold.reduce((n, m) => n + m.size, 0);
 
     let banner;
     if (recalled) {
       const reason = histories.flat().find((e) => Number(e.eventType) === 10)?.details || "";
       banner = `<div class="banner danger">⛔ PRODUIT RAPPELÉ — NE PAS CONSOMMER<br><small style="font-weight:400">${A.esc(reason)}</small></div>`;
-    } else if (lastInspection && lastInspection.details.startsWith("[CONFORME]")) {
-      banner = `<div class="banner ok">✅ Produit authentique et inspecté conforme le ${A.fmtDate(lastInspection.timestamp)}</div>`;
+    } else if (failedInspections.length) {
+      banner = failedInspections.map(({ id, ev }) => `<div class="banner warn">⚠️ Dernière inspection officielle du lot #${id} NON CONFORME (${A.fmtDate(ev.timestamp)})
+        <br><small style="font-weight:400">${A.esc(ev.details.replace("[NON CONFORME] ", ""))} — enquête en cours, prudence.</small></div>`).join("");
+    } else if (ownInspection) {
+      banner = `<div class="banner ok">✅ Produit authentique et inspecté conforme le ${A.fmtDate(ownInspection.ev.timestamp)}</div>`;
+    } else if (inspections.length) {
+      // Seule la matière première a été contrôlée : ne pas laisser croire que le produit l'a été
+      const list = inspections.map(({ id, ev }) =>
+        `lot #${id} (${A.esc(batches[lineage.indexOf(id)].productName)}) inspecté conforme le ${A.fmtDate(ev.timestamp)}`).join(", ");
+      banner = `<div class="banner ok">✅ Produit authentique — historique vérifié on-chain
+        <br><small style="font-weight:400">Ce produit n'a pas été inspecté lui-même. Matière première : ${list}.</small></div>`;
     } else {
       banner = `<div class="banner ok">✅ Produit authentique — historique vérifié on-chain</div>`;
+    }
+    if (!recalled && coldCount) {
+      banner += `<div class="banner warn">🌡️ Chaîne du froid non respectée : ${coldCount} relevé(s) hors limite dans l'historique ci-dessous.</div>`;
     }
 
     const holder = names[b.currentHolder]?.name || A.short(b.currentHolder);
@@ -63,16 +83,27 @@
     for (let i = lineage.length - 1; i >= 0; i--) {
       const lb = batches[i];
       timeline += `<div class="segment">${i === 0 ? "Produit fini" : "Matière première"} — lot #${lb.id} : ${A.esc(lb.productName)}</div><ul class="timeline">`;
+      let transfers = 0;
       histories[i].forEach((ev, idx) => {
         const t = A.EVENT_TYPES[Number(ev.eventType)];
         const who = names[ev.actor];
-        const cls = t.key === "Recall" ? "recall" : t.key === "Inspection" ? "inspection" : "";
+        const alert = cold[i].get(idx);
+        const failed = A.isFailedInspection(ev);
+        const cls = t.key === "Recall" ? "recall" : failed || alert ? "alert" : t.key === "Inspection" ? "inspection" : "";
         const hasHash = ev.dataHash !== A.ZERO_HASH;
+        // Le k-ième transfert d'un lot l'a confié au (k+1)-ième détenteur
+        let to = "";
+        if (t.key === "Transfer") {
+          const addr = custodians[i][++transfers];
+          const n = addr && names[addr];
+          if (n) to = ` → <b>${A.esc(n.name)}</b> (${A.ROLE_LABELS[n.role] || ""})`;
+        }
         timeline += `
           <li class="${cls}">
             <div class="dot">${t.icon}</div>
-            <h3>${t.label}</h3>
+            <h3>${t.label}${to}</h3>
             <div class="meta">${A.fmtDate(ev.timestamp)} · ${A.esc(who?.name)} (${A.ROLE_LABELS[who?.role] || ""})${ev.location ? " · 📍 " + A.esc(ev.location) : ""}</div>
+            ${alert ? `<div class="alert-msg">🌡️ ${A.esc(alert)}</div>` : ""}
             ${ev.details ? A.renderDetails(ev.details) : ""}
             ${hasHash ? `<div class="hash">Document ancré : ${ev.dataHash}</div>
                 <label class="btn secondary small" style="display:inline-block;margin:4px 0 0;color:var(--green)">Vérifier un document
@@ -84,7 +115,8 @@
 
     const explorer = A.CFG.explorer
       ? `<p class="meta"><a target="_blank" href="${A.CFG.explorer}/address/${A.CFG.contractAddress}">Voir le contrat sur Etherscan ↗</a></p>` : "";
-    return banner + product + `<div class="card"><h2>📜 Historique de provenance</h2>${timeline}${explorer}
+    const investigate = `<p class="meta"><a href="inspect.html?batch=${b.id}">🔍 Enquête inspecteur : origine et produits liés à ce lot →</a></p>`;
+    return banner + product + `<div class="card"><h2>📜 Historique de provenance</h2>${timeline}${investigate}${explorer}
       <p class="hash">Contrat ${A.CFG.contractAddress} · réseau ${A.esc(A.CFG.network)} (chainId ${A.CFG.chainId})</p></div>`;
   }
 

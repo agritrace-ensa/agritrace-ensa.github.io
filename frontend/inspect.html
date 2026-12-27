@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Inspection et enquêtes — AgriTrace</title>
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body class="inspect">
+  <header class="top">
+    <div class="wrap">
+      <div>
+        <h1>🛡️ AgriTrace — Inspection et enquêtes de contamination</h1>
+        <small>Lecture publique de la blockchain : aucun portefeuille requis</small>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center">
+        <a class="btn light small" href="verify.html">Vérifier un produit</a>
+        <a class="btn light small" href="index.html">Espace acteurs →</a>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Enquête -->
+    <div class="card" id="investigation" style="margin-bottom:18px">
+      <h2>🔍 Enquête de contamination</h2>
+      <p class="meta" style="color:var(--muted);margin-top:0">
+        Saisis le lot où un problème a été détecté. AgriTrace remonte à la matière première,
+        puis retrouve <b>tous les produits fabriqués à partir de cette source</b>,
+        les acteurs qui les ont eus en main et les lieux traversés.
+      </p>
+      <div class="search">
+        <input id="caseInput" type="number" min="1" placeholder="Lot suspect (ex. 5)" />
+        <button class="btn" id="caseBtn">Lancer l'enquête</button>
+      </div>
+      <div id="caseResult"></div>
+    </div>
+
+    <!-- Tableau de bord -->
+    <div class="card">
+      <h2>📊 Tableau de bord des lots <button class="btn secondary small" id="reloadBtn" style="margin-left:auto">↻</button></h2>
+      <div class="stats" id="stats"></div>
+      <div class="search" style="margin-bottom:10px">
+        <input id="filterText" placeholder="Filtrer par produit, origine ou détenteur…" />
+      </div>
+      <div id="table">Lecture de la blockchain…</div>
+    </div>
+  </main>
+
+  <div id="toast" class="hidden"></div>
+
+  <script src="lib/web3.min.js"></script>
+  <script src="config.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/inspect.js"></script>
+</body>
+</html>

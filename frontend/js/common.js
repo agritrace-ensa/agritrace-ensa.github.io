@@ -36,6 +36,10 @@
     BatchNotActive: "Ce lot n'est plus actif (rappelé ou déjà vendu).",
     InvalidRecipient: "Destinataire invalide : il doit être un acteur situé en aval dans la chaîne.",
     InvalidEventType: "Type d'événement non autorisé pour ce rôle.",
+    NotRegistered: "Ce compte n'est pas (ou plus) un acteur enregistré.",
+    AlreadyRecalled: "Ce lot a déjà été rappelé.",
+    AlreadyRegistered: "Ce compte est déjà un acteur enregistré.",
+    NoPendingRequest: "Aucune demande d'inscription en attente pour ce compte.",
   };
 
   const readWeb3 = new Web3(CFG.rpcUrl); // lecture seule, sans portefeuille
@@ -64,26 +68,82 @@
     return `<p>${esc(details)}</p>`;
   }
 
+  /** Lit un objet JSON dans un champ « détails » (null si ce n'est pas du JSON) */
+  function parseJson(details) {
+    try {
+      const o = JSON.parse(details);
+      return o && typeof o === "object" ? o : null;
+    } catch (_) { return null; }
+  }
+
+  /**
+   * Chaîne du froid : un acteur déclare une limite dans les détails d'un
+   * événement ({"tempMaxC":4} et/ou {"tempMinC":0}), puis les relevés suivants
+   * du même lot ({"tempC":…} ou {"tempC_min":…,"tempC_max":…}) sont comparés.
+   * Renvoie [{ index, message }] pour chaque relevé hors limite.
+   * Les relevés restent on-chain tels quels : l'alerte est calculée à la lecture.
+   */
+  function coldChainIssues(history) {
+    const num = (v) => (v === undefined || v === null || v === "" || isNaN(Number(v)) ? null : Number(v));
+    let max = null, min = null;
+    const issues = [];
+    history.forEach((ev, index) => {
+      const d = parseJson(ev.details);
+      if (!d) return;
+      if (num(d.tempMaxC) !== null) max = num(d.tempMaxC);
+      if (num(d.tempMinC) !== null) min = num(d.tempMinC);
+      const readings = [num(d.tempC), num(d.tempC_min), num(d.tempC_max)].filter((v) => v !== null);
+      if (!readings.length) return;
+      const hi = Math.max(...readings), lo = Math.min(...readings);
+      if (max !== null && hi > max) issues.push({ index, message: `Température relevée ${hi} °C > limite ${max} °C` });
+      else if (min !== null && lo < min) issues.push({ index, message: `Température relevée ${lo} °C < limite ${min} °C` });
+    });
+    return issues;
+  }
+
+  /** Une inspection est non conforme si le contrat a préfixé ses détails par [NON CONFORME] */
+  const isFailedInspection = (ev) => Number(ev.eventType) === 9 && String(ev.details).startsWith("[NON CONFORME]");
+
+  /** Nom, localisation et rôle d'une liste d'adresses (avec cache) */
+  const nameCache = {};
+  async function loadNames(addresses) {
+    await Promise.all([...new Set(addresses)].filter((a) => !nameCache[a]).map(async (a) => {
+      const [p, role] = await Promise.all([
+        readContract.methods.participants(a).call(),
+        readContract.methods.roleOf(a).call(),
+      ]);
+      nameCache[a] = { name: p.name || short(a), location: p.location, role, registered: p.registered };
+    }));
+    return nameCache;
+  }
+
+  /** Tous les lots du contrat (par tranches de 100) */
+  async function loadAllBatches() {
+    const count = Number(await readContract.methods.batchCount().call());
+    const out = [];
+    for (let from = 1; from <= count; from += 100) {
+      out.push(...await readContract.methods.getBatches(from, Math.min(from + 99, count)).call());
+    }
+    return out;
+  }
+
   /** Hash keccak256 d'un fichier (même algorithme que celui ancré on-chain) */
   async function hashFile(file) {
     const buf = new Uint8Array(await file.arrayBuffer());
     return readWeb3.utils.keccak256(buf);
   }
 
-  /** Charge un lot, son historique et sa généalogie complète (parents) */
+  /** Charge un lot, son historique, ses détenteurs et sa généalogie complète (parents) */
   async function loadTrace(batchId) {
     const lineage = (await readContract.methods.getLineage(batchId).call()).map(Number);
-    const batches = await Promise.all(lineage.map((id) => readContract.methods.getBatch(id).call()));
-    const histories = await Promise.all(lineage.map((id) => readContract.methods.getHistory(id).call()));
-    const actors = new Set();
-    histories.flat().forEach((ev) => actors.add(ev.actor));
-    const names = {};
-    await Promise.all([...actors].map(async (a) => {
-      const p = await readContract.methods.participants(a).call();
-      const role = await readContract.methods.roleOf(a).call();
-      names[a] = { name: p.name || short(a), location: p.location, role };
-    }));
-    return { lineage, batches, histories, names };
+    const m = readContract.methods;
+    const [batches, histories, custodians] = await Promise.all([
+      Promise.all(lineage.map((id) => m.getBatch(id).call())),
+      Promise.all(lineage.map((id) => m.getHistory(id).call())),
+      Promise.all(lineage.map((id) => m.getCustodians(id).call())),
+    ]);
+    const names = await loadNames([...histories.flat().map((ev) => ev.actor), ...custodians.flat()]);
+    return { lineage, batches, histories, custodians, names };
   }
 
   function verifyUrl(batchId) {
@@ -113,6 +173,7 @@
   window.Agri = {
     CFG, EVENT_TYPES, STATUS, ROLE_LABELS, ZERO_HASH,
     readWeb3, readContract, esc, short, fmtDate, errorMessage, renderDetails,
-    hashFile, loadTrace, verifyUrl, qrCanvas,
+    hashFile, loadTrace, verifyUrl, qrCanvas, parseJson, coldChainIssues, isFailedInspection,
+    loadNames, loadAllBatches,
   };
 })();

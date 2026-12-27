@@ -1,0 +1,5 @@
+# Fins de ligne LF pour tous les fichiers texte, sous Windows comme sous Linux.
+* text=auto eol=lf
+
+# Les PDF de démo sont ancrés on-chain par leur hash : Git ne doit jamais modifier leurs octets.
+*.pdf binary

@@ -10,10 +10,14 @@ module.exports = {
   },
   networks: {
     hardhat: { chainId: 31337 },
-    localhost: { url: "http://127.0.0.1:8545", chainId: 31337 },
+    localhost: { url: process.env.LOCAL_RPC_URL || "http://127.0.0.1:8545", chainId: 31337 },
     ...(SEPOLIA_RPC_URL && PRIVATE_KEY
       ? { sepolia: { url: SEPOLIA_RPC_URL, accounts: [PRIVATE_KEY], chainId: 11155111 } }
       : {}),
   },
-  gasReporter: { enabled: process.env.REPORT_GAS === "true", currency: "USD" },
+  // `npm run gas` active le rapport de gaz (marche aussi sous Windows, sans variable d'environnement)
+  gasReporter: {
+    enabled: process.env.REPORT_GAS === "true" || process.env.npm_lifecycle_event === "gas",
+    currency: "USD",
+  },
 };

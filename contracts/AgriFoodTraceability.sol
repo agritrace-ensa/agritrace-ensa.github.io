@@ -22,6 +22,11 @@ import "@openzeppelin/contracts/access/AccessControl.sol";
  *    on-chain dans `dataHash` pour prouver qu'elles n'ont pas été modifiées.
  *  - Transformation : un lot transformé peut référencer un lot parent
  *    (ex. lot de tomates -> lot de sauce tomate) via `parentBatchId`.
+ *    Un même lot peut donner plusieurs produits (lait -> yaourt + fromage).
+ *  - Enquête de contamination : chaque lot connaît ses lots enfants
+ *    (`getChildren`, `getDescendants`) et la liste de ses détenteurs
+ *    successifs (`getCustodians`). Le rappel en cascade ne parcourt que
+ *    l'arbre du lot rappelé : son coût ne dépend pas du nombre total de lots.
  */
 contract AgriFoodTraceability is AccessControl {
     // ------------------------------------------------------------------
@@ -58,6 +63,17 @@ contract AgriFoodTraceability is AccessControl {
         bool registered;
     }
 
+    /// @notice Demande d'inscription envoyée par un acteur lui-même : son adresse
+    ///         est prouvée par sa signature, l'admin n'a plus qu'à approuver.
+    struct RegistrationRequest {
+        bytes32 role;
+        string name;
+        string location;
+        uint64 requestedAt;
+        bool pending;
+        string rejectionReason; // rempli si l'admin refuse
+    }
+
     struct Batch {
         uint256 id;
         string productName;     // ex. "Tomates bio"
@@ -87,12 +103,22 @@ contract AgriFoodTraceability is AccessControl {
     mapping(uint256 => Batch) private _batches;
     mapping(uint256 => TraceEvent[]) private _history;
     mapping(address => Participant) public participants;
+    mapping(address => RegistrationRequest) public registrationRequests;
+    address[] private _requesters; // toutes les adresses ayant déjà fait une demande
+    address[] private _participantList;             // tous les acteurs déjà inscrits, révoqués compris
+    mapping(address => bool) private _everRegistered; // évite les doublons dans _participantList
     mapping(address => uint256[]) private _batchesByActor;
+    mapping(uint256 => uint256[]) private _children;    // lots dérivés directs
+    mapping(uint256 => address[]) private _custodians;  // détenteurs successifs
 
     // ------------------------------------------------------------------
     // Événements Solidity (indexables par la DApp)
     // ------------------------------------------------------------------
     event ParticipantRegistered(address indexed account, bytes32 indexed role, string name);
+    event ParticipantUpdated(address indexed account, string name, string location);
+    event ParticipantRevoked(address indexed account);
+    event RegistrationRequested(address indexed account, bytes32 indexed role, string name);
+    event RegistrationRejected(address indexed account, string reason);
     event BatchCreated(uint256 indexed batchId, address indexed creator, string productName, uint256 parentBatchId);
     event TraceEventRecorded(uint256 indexed batchId, EventType indexed eventType, address indexed actor, uint256 eventIndex);
     event CustodyTransferred(uint256 indexed batchId, address indexed from, address indexed to);
@@ -107,6 +133,10 @@ contract AgriFoodTraceability is AccessControl {
     error InvalidRecipient(address to);
     error InvalidEventType(EventType eventType);
     error NotSupplyChainActor(address account);
+    error NotRegistered(address account);
+    error AlreadyRecalled(uint256 batchId);
+    error AlreadyRegistered(address account);
+    error NoPendingRequest(address account);
 
     constructor(address admin) {
         _grantRole(DEFAULT_ADMIN_ROLE, admin);
@@ -130,24 +160,107 @@ contract AgriFoodTraceability is AccessControl {
         _;
     }
 
+    /// @dev Un acteur révoqué par l'admin ne peut plus rien écrire,
+    ///      même sur un lot qu'il détient encore.
+    modifier onlyRegistered() {
+        if (!participants[msg.sender].registered) revert NotRegistered(msg.sender);
+        _;
+    }
+
     // ------------------------------------------------------------------
     // Administration
     // ------------------------------------------------------------------
     /// @notice L'administrateur (autorité / consortium) enregistre un acteur.
+    ///         Un acteur n'a qu'un seul rôle : pour en changer, il faut le révoquer
+    ///         puis le réinscrire (un acteur ne doit pas pouvoir inspecter ses propres lots).
     function registerParticipant(
         address account,
         bytes32 role,
         string calldata name,
         string calldata location
     ) external onlyRole(DEFAULT_ADMIN_ROLE) {
-        require(
-            role == FARMER_ROLE || role == PROCESSOR_ROLE || role == DISTRIBUTOR_ROLE ||
-            role == RETAILER_ROLE || role == INSPECTOR_ROLE,
-            "Unknown role"
-        );
-        participants[account] = Participant(name, location, true);
-        _grantRole(role, account);
-        emit ParticipantRegistered(account, role, name);
+        _register(account, role, name, location);
+    }
+
+    // ------------------------------------------------------------------
+    // Demandes d'inscription (l'acteur demande, l'admin décide)
+    // ------------------------------------------------------------------
+    /// @notice Un acteur connecté avec MetaMask demande un rôle. L'adresse est
+    ///         celle qui signe : impossible de faire une demande pour quelqu'un d'autre.
+    function requestRegistration(bytes32 role, string calldata name, string calldata location) external {
+        if (participants[msg.sender].registered) revert AlreadyRegistered(msg.sender);
+        _requireKnownRole(role);
+        require(bytes(name).length > 0, "Name required");
+        RegistrationRequest storage r = registrationRequests[msg.sender];
+        if (r.requestedAt == 0) _requesters.push(msg.sender);
+        r.role = role;
+        r.name = name;
+        r.location = location;
+        r.requestedAt = uint64(block.timestamp);
+        r.pending = true;
+        r.rejectionReason = "";
+        emit RegistrationRequested(msg.sender, role, name);
+    }
+
+    /// @notice L'admin accepte la demande : l'acteur reçoit le rôle demandé.
+    function approveRegistration(address account) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        RegistrationRequest storage r = registrationRequests[account];
+        if (!r.pending) revert NoPendingRequest(account);
+        r.pending = false;
+        _register(account, r.role, r.name, r.location);
+    }
+
+    /// @notice L'admin refuse la demande (l'acteur peut en refaire une).
+    function rejectRegistration(address account, string calldata reason) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        RegistrationRequest storage r = registrationRequests[account];
+        if (!r.pending) revert NoPendingRequest(account);
+        r.pending = false;
+        r.rejectionReason = reason;
+        emit RegistrationRejected(account, reason);
+    }
+
+    /// @notice Demandes en attente, pour l'écran de l'admin.
+    function getPendingRequests()
+        external
+        view
+        returns (address[] memory accounts, RegistrationRequest[] memory requests)
+    {
+        uint256 n;
+        for (uint256 i; i < _requesters.length; i++) if (registrationRequests[_requesters[i]].pending) n++;
+        accounts = new address[](n);
+        requests = new RegistrationRequest[](n);
+        uint256 k;
+        for (uint256 i; i < _requesters.length; i++) {
+            address a = _requesters[i];
+            if (registrationRequests[a].pending) {
+                accounts[k] = a;
+                requests[k++] = registrationRequests[a];
+            }
+        }
+    }
+
+    /// @notice Corrige le nom ou la localisation d'un acteur.
+    function updateParticipant(address account, string calldata name, string calldata location)
+        external
+        onlyRole(DEFAULT_ADMIN_ROLE)
+    {
+        if (!participants[account].registered) revert NotRegistered(account);
+        participants[account].name = name;
+        participants[account].location = location;
+        emit ParticipantUpdated(account, name, location);
+    }
+
+    /// @notice Retire tous ses rôles à un acteur (fraude, cessation d'activité…).
+    ///         Son nom reste lisible dans l'historique déjà enregistré.
+    function revokeParticipant(address account) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        if (!participants[account].registered) revert NotRegistered(account);
+        participants[account].registered = false;
+        _revokeRole(FARMER_ROLE, account);
+        _revokeRole(PROCESSOR_ROLE, account);
+        _revokeRole(DISTRIBUTOR_ROLE, account);
+        _revokeRole(RETAILER_ROLE, account);
+        _revokeRole(INSPECTOR_ROLE, account);
+        emit ParticipantRevoked(account);
     }
 
     // ------------------------------------------------------------------
@@ -168,8 +281,9 @@ contract AgriFoodTraceability is AccessControl {
     }
 
     /// @notice Un transformateur crée un lot dérivé d'un lot qu'il détient
-    ///         (ex. lait -> fromage). Le lot parent passe au statut "Sold"
-    ///         (consommé dans la transformation).
+    ///         (ex. lait -> fromage). Si `consumeParent` est vrai, le lot parent
+    ///         passe au statut "Sold" (entièrement utilisé) ; sinon il reste
+    ///         actif et peut servir à fabriquer d'autres produits.
     function createDerivedBatch(
         uint256 parentBatchId,
         string calldata productName,
@@ -177,7 +291,8 @@ contract AgriFoodTraceability is AccessControl {
         string calldata unit,
         string calldata location,
         string calldata details,
-        bytes32 dataHash
+        bytes32 dataHash,
+        bool consumeParent
     )
         external
         onlyRole(PROCESSOR_ROLE)
@@ -189,9 +304,10 @@ contract AgriFoodTraceability is AccessControl {
         uint256 id = _newBatch(productName, _batches[parentBatchId].origin, quantity, unit, parentBatchId);
         _record(id, EventType.Processing, location, details, dataHash);
 
-        _batches[parentBatchId].status = BatchStatus.Sold;
+        if (consumeParent) _batches[parentBatchId].status = BatchStatus.Sold;
         _record(parentBatchId, EventType.Processing, location,
-            string.concat("Transforme en lot #", _toString(id)), dataHash);
+            string.concat(consumeParent ? "Entierement transforme en lot #" : "Utilise pour le lot #", _toString(id)),
+            dataHash);
         return id;
     }
 
@@ -202,7 +318,7 @@ contract AgriFoodTraceability is AccessControl {
         string calldata location,
         string calldata details,
         bytes32 dataHash
-    ) external batchExists(batchId) onlyHolder(batchId) onlyActive(batchId) {
+    ) external onlyRegistered batchExists(batchId) onlyHolder(batchId) onlyActive(batchId) {
         if (
             eventType == EventType.Harvest || eventType == EventType.Transfer ||
             eventType == EventType.Inspection || eventType == EventType.Recall ||
@@ -221,13 +337,14 @@ contract AgriFoodTraceability is AccessControl {
         address to,
         string calldata location,
         string calldata details
-    ) external batchExists(batchId) onlyHolder(batchId) onlyActive(batchId) {
+    ) external onlyRegistered batchExists(batchId) onlyHolder(batchId) onlyActive(batchId) {
         uint8 fromRank = _rank(msg.sender);
         uint8 toRank = _rank(to);
         if (to == msg.sender || toRank == 0 || toRank < fromRank) revert InvalidRecipient(to);
 
         _batches[batchId].currentHolder = to;
         _batchesByActor[to].push(batchId);
+        _custodians[batchId].push(to);
         _record(batchId, EventType.Transfer, location, details, bytes32(0));
         emit CustodyTransferred(batchId, msg.sender, to);
     }
@@ -259,20 +376,17 @@ contract AgriFoodTraceability is AccessControl {
         _record(batchId, EventType.Inspection, location, d, reportHash);
     }
 
-    /// @notice Rappel sanitaire : le lot et tous ses lots dérivés connus sont bloqués.
+    /// @notice Rappel sanitaire : le lot et tous ses lots dérivés (enfants,
+    ///         petits-enfants…) sont bloqués. Fonctionne aussi sur un lot déjà
+    ///         vendu ou transformé : ce sont justement ceux qu'il faut retrouver.
     function recallBatch(uint256 batchId, string calldata reason, bytes32 reportHash)
         external
         onlyRole(INSPECTOR_ROLE)
         batchExists(batchId)
     {
+        if (_batches[batchId].status == BatchStatus.Recalled) revert AlreadyRecalled(batchId);
         _recall(batchId, reason, reportHash);
-        // Propagation aux lots dérivés (descendants directs et indirects)
-        for (uint256 i = batchId + 1; i <= batchCount; i++) {
-            uint256 p = _batches[i].parentBatchId;
-            if (p != 0 && _batches[p].status == BatchStatus.Recalled && _batches[i].status != BatchStatus.Recalled) {
-                _recall(i, string.concat("Lot parent #", _toString(p), " rappele: ", reason), reportHash);
-            }
-        }
+        _recallDescendants(batchId, reason, reportHash);
     }
 
     // ------------------------------------------------------------------
@@ -292,6 +406,40 @@ contract AgriFoodTraceability is AccessControl {
 
     function getBatchesByActor(address actor) external view returns (uint256[] memory) {
         return _batchesByActor[actor];
+    }
+
+    /// @notice Adresses de tous les acteurs déjà inscrits (y compris révoqués), sans doublon.
+    ///         Évite à la DApp de relire les événements depuis le déploiement, ce que
+    ///         beaucoup de RPC publics refusent au-delà d'un certain nombre de blocs.
+    function getParticipants() external view returns (address[] memory) {
+        return _participantList;
+    }
+
+    /// @notice Lots [fromId, toId] (bornes ramenées à l'existant), pour les tableaux de bord.
+    function getBatches(uint256 fromId, uint256 toId) external view returns (Batch[] memory list) {
+        if (fromId == 0) fromId = 1;
+        if (toId > batchCount) toId = batchCount;
+        if (fromId > toId) return new Batch[](0);
+        list = new Batch[](toId - fromId + 1);
+        for (uint256 i = fromId; i <= toId; i++) list[i - fromId] = _batches[i];
+    }
+
+    /// @notice Lots fabriqués directement à partir de ce lot.
+    function getChildren(uint256 batchId) external view batchExists(batchId) returns (uint256[] memory) {
+        return _children[batchId];
+    }
+
+    /// @notice Tous les lots qui dérivent de ce lot, directement ou non (parcours en profondeur).
+    ///         Sert à l'enquête : « quels produits contiennent ce lot contaminé ? »
+    function getDescendants(uint256 batchId) external view batchExists(batchId) returns (uint256[] memory out) {
+        out = new uint256[](_countDescendants(batchId));
+        _fillDescendants(batchId, out, 0);
+    }
+
+    /// @notice Détenteurs successifs du lot, du créateur au détenteur actuel.
+    ///         Sert à l'enquête : « qui a eu ce lot entre les mains ? »
+    function getCustodians(uint256 batchId) external view batchExists(batchId) returns (address[] memory) {
+        return _custodians[batchId];
     }
 
     /// @notice Remonte la généalogie : [lot, parent, grand-parent, …]
@@ -339,6 +487,8 @@ contract AgriFoodTraceability is AccessControl {
             status: BatchStatus.Active
         });
         _batchesByActor[msg.sender].push(id);
+        _custodians[id].push(msg.sender);
+        if (parentBatchId != 0) _children[parentBatchId].push(id);
         emit BatchCreated(id, msg.sender, productName, parentBatchId);
     }
 
@@ -364,6 +514,55 @@ contract AgriFoodTraceability is AccessControl {
         _batches[batchId].status = BatchStatus.Recalled;
         _record(batchId, EventType.Recall, "", reason, reportHash);
         emit BatchRecalled(batchId, msg.sender, reason);
+    }
+
+    /// @dev Rappelle récursivement les descendants. Un lot déjà rappelé est
+    ///      sauté avec tout son sous-arbre : il a été rappelé en cascade avant,
+    ///      et un lot rappelé ne peut plus donner de nouveaux lots.
+    function _recallDescendants(uint256 parentId, string memory reason, bytes32 reportHash) internal {
+        uint256[] storage kids = _children[parentId];
+        for (uint256 i; i < kids.length; i++) {
+            uint256 k = kids[i];
+            if (_batches[k].status == BatchStatus.Recalled) continue;
+            _recall(k, string.concat("Lot parent #", _toString(parentId), " rappele: ", reason), reportHash);
+            _recallDescendants(k, reason, reportHash);
+        }
+    }
+
+    function _countDescendants(uint256 id) internal view returns (uint256 n) {
+        uint256[] storage kids = _children[id];
+        n = kids.length;
+        for (uint256 i; i < kids.length; i++) n += _countDescendants(kids[i]);
+    }
+
+    function _fillDescendants(uint256 id, uint256[] memory out, uint256 k) internal view returns (uint256) {
+        uint256[] storage kids = _children[id];
+        for (uint256 i; i < kids.length; i++) {
+            out[k++] = kids[i];
+            k = _fillDescendants(kids[i], out, k);
+        }
+        return k;
+    }
+
+    function _requireKnownRole(bytes32 role) internal pure {
+        require(
+            role == FARMER_ROLE || role == PROCESSOR_ROLE || role == DISTRIBUTOR_ROLE ||
+            role == RETAILER_ROLE || role == INSPECTOR_ROLE,
+            "Unknown role"
+        );
+    }
+
+    function _register(address account, bytes32 role, string memory name, string memory location) internal {
+        _requireKnownRole(role);
+        // Un seul rôle par acteur : on refuse plutôt que d'ajouter un 2e rôle
+        if (participants[account].registered) revert AlreadyRegistered(account);
+        if (!_everRegistered[account]) {
+            _everRegistered[account] = true;
+            _participantList.push(account);
+        }
+        participants[account] = Participant(name, location, true);
+        _grantRole(role, account);
+        emit ParticipantRegistered(account, role, name);
     }
 
     function _rank(address a) internal view returns (uint8) {
